@@ -162,6 +162,9 @@
         businessType: business?.businessType || '', stateName: business?.stateName || '', city: cityFromAddress(business?.address, business?.stateName),
         gstNumber: u.gstNumber || business?.gstNumber || '',
         role: u.role, isActive: u.isActive, phoneVerified: u.phoneVerified, createdAt: u.createdAt, lastLoginAt: u.lastLoginAt || null,
+        // When the app was last used, and on which kind of phone. A login is
+        // once a week; this moves every time they open the app.
+        lastSeenAt: u.lastSeenAt || null, platform: u.lastPlatform || '',
         license: licenseSummary(s.license, s.wallet),
         stats: {
           scans: s.scans, scanCharge: s.scanCharge, lastScanAt: s.lastScanAt,
@@ -209,7 +212,12 @@
       }
       const credits = Object.fromEntries(creditAgg.map((c) => [c._id, { amount: round2(c.amount), count: c.count }]));
       const now = Date.now();
-      const activeUsers7d = users.filter((u) => u.lastLoginAt && now - new Date(u.lastLoginAt).getTime() < 7 * DAY_MS).length;
+      // Active = used the app, which lastSeenAt records; an older account
+      // that predates it still counts by its last login.
+      const activeUsers7d = users.filter((u) => {
+        const at = u.lastSeenAt || u.lastLoginAt;
+        return at && now - new Date(at).getTime() < 7 * DAY_MS;
+      }).length;
       const scannedUsers7d = rows.filter((r) => r.stats.lastScanAt && now - new Date(r.stats.lastScanAt).getTime() < 7 * DAY_MS).length;
       const recent = await recentActivity(rows, 15);
       return sanitize({
@@ -274,7 +282,7 @@
       ]);
       const bizMap = new Map(businesses.map((b) => [str(b._id), b]));
       const rows = users.map((u) => userRow(u, bizMap.get(str(u.businessId)), stats.get(str(u.businessId)) || EMPTY_STATS()));
-      const lastSeen = (r) => new Date(r.stats.lastScanAt || r.lastLoginAt || r.createdAt).getTime();
+      const lastSeen = (r) => new Date(r.lastSeenAt || r.stats.lastScanAt || r.lastLoginAt || r.createdAt).getTime();
       rows.sort((a, b) => lastSeen(b) - lastSeen(a));
       return sanitize({ query, count: rows.length, users: rows });
     }
@@ -340,10 +348,13 @@
       }, {})).map(([description, v]) => ({ description, qty: round2(v.qty), amount: round2(v.amount), count: v.count })).sort((a, b) => b.amount - a.amount);
 
       const todayKey = lastDays(1)[0];
-      const seenDates = [user.lastLoginAt, lastScanAt, invoices[0]?.createdAt, wishlists[0]?.createdAt, otps[0]?.createdAt, payments[0]?.createdAt].filter(Boolean).map((d) => new Date(d).getTime());
+      // The app itself now says when it was last opened; the rest are the
+      // traces an older account left before it did.
+      const seenDates = [user.lastSeenAt, user.lastLoginAt, lastScanAt, invoices[0]?.createdAt, wishlists[0]?.createdAt, otps[0]?.createdAt, payments[0]?.createdAt].filter(Boolean).map((d) => new Date(d).getTime());
       const kpis = {
         accountAgeDays: Math.floor((Date.now() - new Date(user.createdAt).getTime()) / DAY_MS),
         lastLoginAt: user.lastLoginAt || null,
+        platform: user.lastPlatform || '',
         lastSeenAt: seenDates.length ? new Date(Math.max(...seenDates)) : null,
         scans: scans.length, ownScans: ownScans.length,
         scansToday: scans.filter((s) => dayFmt.format(new Date(s.createdAt)) === todayKey).length,

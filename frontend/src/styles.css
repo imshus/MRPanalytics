@@ -132,6 +132,9 @@ h3 { font-size: 13px; color: var(--muted); font-weight: 700; text-transform: upp
 .uc-phone { font-size: 13.5px; font-weight: 700; color: var(--ink); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .uc-phone .verified { color: var(--good-text); font-weight: 800; }
 .uc-seen { font-size: 12px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+/* Which phone the shop uses, beside how long ago they used it. */
+.uc-plat { display: inline-block; margin-right: 6px; padding: 1px 6px; border-radius: 999px;
+  background: var(--chip-bg, rgba(0,0,0,.05)); color: var(--ink); font-size: 11px; font-weight: 700; }
 .uc-loc { display: flex; align-items: center; gap: 5px; margin-top: 5px; font-size: 12.5px; font-weight: 600; color: var(--muted); min-width: 0; }
 .uc-loc span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .uc-loc svg { flex: none; width: 14px; height: 14px; fill: none; stroke: var(--accent); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
