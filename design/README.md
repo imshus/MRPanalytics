@@ -1,48 +1,50 @@
-# UI redesign (design/)
+# MRPanalytics UI (design/)
 
-Simpler UX for the MRPanalytics web app and the Android app (the APK bundles `frontend/src`,
-so one UI serves both). The redesigned UI itself lives in `frontend/src`; this folder holds
-the notes, screenshots and a no-database preview.
+The UI lives in `frontend/src` (the Android app bundles it, so one UI serves both).
+This folder holds the notes, screenshots and a no-database preview.
 
-![Home with category dropdown](screenshots/home-dropdown.jpg)
-![User detail](screenshots/detail-top.jpg)
-![Tables become cards on phones](screenshots/detail-scans-cards.jpg)
+| All | Recently opened | User detail |
+|---|---|---|
+| ![All](images/1-all.jpg) | ![Recently opened](images/2-recently-opened.jpg) | ![User detail](images/3-user-detail.jpg) |
 
-## What changed
+## New in this change: four list tiles
 
-**Home**
-- Compact user cards: name, phone, business, license tag, 4 stats.
-- Scrollable category capsules under the search bar: **Favorite, All, Purchased, Free trial, Inactive**
-  plus `+ Category` for your own. Every category can be renamed (custom ones can be deleted).
-- **Purchased / Free trial / Inactive fill themselves** from each user's license tag every time the list
-  loads, so a user moves on their own when their status changes:
-  - Purchased: permanent (paid) license
-  - Free trial: trial still running
-  - Inactive: inactive user, expired license, or finished trial
-- The dropdown on each card overrides that (pick any category). `Automatic · <category>` at the bottom
-  of the dropdown goes back to automatic. Picking `All` keeps the card out of every category.
-- The dropdown is a custom menu (rounded, themed), not the phone's native picker.
+The capsules under the search bar now start with:
 
-**User detail**
-- Top bar with a back button; search and categories hide here.
-- Profile card, 4 summary tiles (Scans, Credits left, Paid, Invoices), one chart (7/30/90 days).
-- Extra numbers and charts are folded into "More numbers and charts".
-- 7 tabs: Timeline, Scans, Payments, Invoices, Wishlist, Team, More
-  (More = login history, settings, license payments, gateway events, all stored fields).
-- On phones tables turn into cards (no sideways scrolling); technical columns (ids, tokens,
-  GST split) are hidden there and still shown on desktop.
+| Tile | Shows | Order | Date on the card | Data used |
+|---|---|---|---|---|
+| **All** | every registered user | name, `A → Z` / `Z → A` button | Last seen | existing |
+| **Recently registered** | every user | `createdAt`, newest first | Registered | existing |
+| **Recently used** | users who have scanned | `stats.lastScanAt`, latest first | Last used | existing |
+| **Recently opened** | users who opened the app and did nothing since | `lastOpenedAt`, latest first | Opened | **needs backend** |
 
-**Everywhere**: no seconds in times, friendlier loading and error states (with "Try again").
+After them come the categories: **Favorite, Purchased, Free trial, Inactive** and `+ Category`.
+The three "Recently" tiles are fixed views: they cannot be renamed or deleted and are not in the card's dropdown.
+Search applies inside the selected tile. The list opens on **All**, now sorted by name.
 
-## Known limits
-- Category choices (manual ones, custom categories, renames) are saved per device in `localStorage`.
-  Syncing them across devices needs a backend field.
-- Checked in a browser against fake data only; not yet run in the Android WebView or against the real database.
+## Backend: what is needed
+
+`GET /api/users` should add one field to each user:
+
+```
+"lastOpenedAt": "2026-12-01T10:15:00.000Z"   // last time this user opened the app; null if never
+```
+
+A user is listed under **Recently opened** when `lastOpenedAt` is later than `stats.lastScanAt`
+(or they never scanned). Until the server sends this field the tile is empty and says why.
+"Activity" currently means scans only; counting invoices or wishlist saves needs their dates too.
+
+## Categories
+- Purchased (permanent license), Free trial (trial running) and Inactive (inactive, expired or finished trial)
+  fill themselves from the license tag. The card's dropdown overrides this; `Automatic` resets it.
+- Custom categories can be added, renamed and deleted. Prebuilt ones can be renamed only.
+- Category choices are saved per device (`localStorage`).
+
+## Not checked yet
+Tested in a browser against fake data only, not in the Android WebView or against the real database.
 
 ## Preview without MongoDB
 ```bash
 node design/preview/dev.js
 ```
-Open http://localhost:4101 (Android-style phone frame; the plain app is on http://localhost:4100).
-`frontend/dist` is rebuilt when the server starts. To rebuild while it runs: `API_URL= node frontend/scripts/build.js`
-(an empty `API_URL` matters: `frontend/.env` points the browser at the live server).
+Open http://localhost:4101 (Android-style frame; the plain app is on http://localhost:4100). All data is fake.

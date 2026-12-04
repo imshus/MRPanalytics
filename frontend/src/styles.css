@@ -379,3 +379,5 @@ h3.rec { margin: 10px 0 6px; }
   html { scrollbar-width: none; }
   html::-webkit-scrollbar { display: none; }
 }
+
+.sort-btn { height: 34px; padding: 0 14px; border: 1.5px solid var(--border); border-radius: 999px; background: #fff; color: var(--ink-2); font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; }

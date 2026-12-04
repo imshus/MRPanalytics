@@ -169,6 +169,26 @@
   const catOf = (u) => catState.assign[u.id] || autoCat(u);
   let activeCat = 'all'; // the list always opens on All
   let usersData = null; let usersQuery = '';
+  // Fixed list views, shown as capsules next to All. They are not categories: no rename, delete or card menu entry.
+  // "Recently opened" needs the server to send lastOpenedAt (last time the app was opened) on each list row.
+  const time = (d) => (d ? new Date(d).getTime() : 0);
+  const newestBy = (list, at) => list.filter((u) => at(u)).sort((a, b) => time(at(b)) - time(at(a)));
+  const VIEWS = [
+    { id: 'v-reg', name: 'Recently registered', sub: 'newest first', label: 'Registered', at: (u) => u.createdAt, pick: (list) => newestBy(list, (u) => u.createdAt), empty: 'No registrations yet.' },
+    { id: 'v-used', name: 'Recently used', sub: 'latest activity first', label: 'Last used', at: (u) => u.stats && u.stats.lastScanAt, pick: (list) => newestBy(list, (u) => u.stats && u.stats.lastScanAt), empty: 'No activity recorded yet.' },
+    // opened the app and did nothing since
+    { id: 'v-opened', name: 'Recently opened', sub: 'opened the app, no activity', label: 'Opened', at: (u) => u.lastOpenedAt,
+      pick: (list) => newestBy(list.filter((u) => time(u.lastOpenedAt) > time(u.stats && u.stats.lastScanAt)), (u) => u.lastOpenedAt), empty: 'No one has only opened the app. This list fills once the server sends app-open times.' },
+  ];
+  const viewById = (id) => VIEWS.find((v) => v.id === id);
+  let allDir = 'asc'; // All: by name, A to Z or Z to A
+  const titleOf = (u) => String(u.businessName || u.displayName || '');
+  const listFor = (id) => {
+    const view = viewById(id);
+    if (view) return view.pick(usersData.users);
+    if (id === 'all') return [...usersData.users].sort((a, b) => titleOf(a).localeCompare(titleOf(b)) * (allDir === 'asc' ? 1 : -1));
+    return usersData.users.filter((u) => catOf(u) === id);
+  };
 
   const IC_STAR = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></svg>';
   const IC_TAG = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12V4h8l10 10-8 8z"/><path d="M7.5 8h.01"/></svg>';
@@ -179,17 +199,19 @@
   const IC_PLUS = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
 
   const catsEl = document.getElementById('cats');
-  const catCount = (id) => (!usersData ? null : id === 'all' ? usersData.users.length : usersData.users.filter((u) => catOf(u) === id).length);
   function renderCats() {
-    catsEl.innerHTML = catState.cats.map((c) => {
-      const on = c.id === activeCat; const n = catCount(c.id);
-      return `<button type="button" class="cat${on ? ' active' : ''}" data-cat="${esc(c.id)}" aria-pressed="${on}"${on ? ` aria-label="${esc(c.name)}, tap to rename"` : ''}>${esc(c.name)}${n != null ? `<span class="n">${n}</span>` : ''}${on ? IC_EDIT : ''}</button>`;
-    }).join('') + `<button type="button" class="cat add" data-add="1">${IC_PLUS}Category</button>`;
+    const capsule = (c, editable) => {
+      const on = c.id === activeCat; const n = usersData ? listFor(c.id).length : null;
+      return `<button type="button" class="cat${on ? ' active' : ''}" data-cat="${esc(c.id)}" aria-pressed="${on}"${on && editable ? ` aria-label="${esc(c.name)}, tap to rename"` : ''}>${esc(c.name)}${n != null ? `<span class="n">${n}</span>` : ''}${on && editable ? IC_EDIT : ''}</button>`;
+    };
+    catsEl.innerHTML = capsule(catById('all'), true) + VIEWS.map((v) => capsule(v, false)).join('')
+      + catState.cats.filter((c) => c.id !== 'all').map((c) => capsule(c, true)).join('')
+      + `<button type="button" class="cat add" data-add="1">${IC_PLUS}Category</button>`;
   }
   catsEl.addEventListener('click', (e) => {
     const b = e.target.closest('.cat'); if (!b) return;
     if (b.dataset.add) return openCatSheet();
-    if (b.dataset.cat === activeCat) return openCatSheet(activeCat);
+    if (b.dataset.cat === activeCat) return viewById(activeCat) ? undefined : openCatSheet(activeCat);
     activeCat = b.dataset.cat; renderCats(); if (usersData) drawUsers();
   });
 
@@ -352,16 +374,18 @@
   }
   function drawUsers() {
     closeMenu();
-    const q = usersQuery; const cat = catById(activeCat); const inAll = activeCat === 'all';
-    const list = inAll ? usersData.users : usersData.users.filter((u) => catOf(u) === activeCat);
+    const q = usersQuery; const view_ = viewById(activeCat); const cat = view_ || catById(activeCat); const inAll = activeCat === 'all';
+    const list = listFor(activeCat);
     const n = list.length; const plural = n === 1 ? '' : 's';
     const sub = q ? `${fmtNum(n)} result${plural} for “${esc(q)}”${inAll ? '' : ` in ${esc(cat.name)}`}`
-      : inAll ? `${fmtNum(n)} user${plural} · latest activity first` : `${fmtNum(n)} in ${esc(cat.name)}`;
+      : inAll ? `${fmtNum(n)} registered user${plural}` : view_ ? `${fmtNum(n)} user${plural} · ${view_.sub}` : `${fmtNum(n)} in ${esc(cat.name)}`;
     const empty = q ? `No user found for “${q}”${inAll ? '. Try the 10-digit phone number or part of the name.' : ` in ${cat.name}. Try the All tab.`}`
-      : inAll ? 'No users in the database' : AUTO_HINT[activeCat] ? `No users here right now. ${AUTO_HINT[activeCat]}` : `No users in ${cat.name} yet. Use the menu on a card to add one.`;
+      : inAll ? 'No users in the database' : view_ ? view_.empty : AUTO_HINT[activeCat] ? `No users here right now. ${AUTO_HINT[activeCat]}` : `No users in ${cat.name} yet. Use the menu on a card to add one.`;
     view.innerHTML = `
-      <div class="page-head"><div><h1>${q ? 'Search results' : inAll ? 'Users' : esc(cat.name)}</h1><div class="sub">${sub}</div></div></div>
-      ${n ? `<div class="user-list">${list.map(userCard).join('')}</div>` : emptyMsg(empty)}`;
+      <div class="page-head"><div><h1>${q ? 'Search results' : inAll ? 'Users' : esc(cat.name)}</h1><div class="sub">${sub}</div></div>${inAll ? `<button type="button" class="sort-btn" id="allSort" aria-label="Change sort order">${allDir === 'asc' ? 'A → Z' : 'Z → A'}</button>` : ''}</div>
+      ${n ? `<div class="user-list">${list.map((u) => userCard(u)).join('')}</div>` : emptyMsg(empty)}`;
+    const sortBtn = document.getElementById('allSort');
+    if (sortBtn) sortBtn.addEventListener('click', () => { allDir = allDir === 'asc' ? 'desc' : 'asc'; drawUsers(); });
   }
   // Home card: business as the title, owner below, category menu, phone + last seen, then "City, State".
   function userCard(u) {
@@ -375,7 +399,7 @@
       <div class="uc-head"><div class="avatar sm" style="background:${avatarColor(u.id)}">${esc(initials(title))}</div>
         <div class="uc-id"><div class="uc-name">${esc(title)}</div>${person ? `<div class="uc-sub">${esc(person)}</div>` : ''}</div>
         <button type="button" class="cat-pick${cid === 'fav' ? ' fav' : ''}" data-id="${esc(u.id)}" aria-haspopup="menu" aria-expanded="false" aria-label="Category: ${esc(cat.name)}. Change category for ${esc(title)}">${cid === 'fav' ? IC_STAR : IC_TAG}<span>${esc(cat.name)}</span>${IC_CHEV}</button></div>
-      <div class="uc-line"><span class="uc-phone">${esc(u.phone)}${u.phoneVerified ? ' <span class="verified" aria-label="verified">✓</span>' : ''}</span><span class="uc-seen">${seen ? 'Last seen ' + esc(relTime(seen)) : 'Not seen yet'}</span></div>
+      <div class="uc-line"><span class="uc-phone">${esc(u.phone)}${u.phoneVerified ? ' <span class="verified" aria-label="verified">✓</span>' : ''}</span><span class="uc-seen">${viewById(activeCat) ? esc(viewById(activeCat).label + ' ' + relTime(viewById(activeCat).at(u))) : seen ? 'Last seen ' + esc(relTime(seen)) : 'Not seen yet'}</span></div>
       ${place ? `<div class="uc-loc">${IC_PIN}<span>${esc(place)}</span></div>` : ''}</article>`;
   }
 
