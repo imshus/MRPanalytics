@@ -33,7 +33,13 @@
   const humanize = (s) => String(s || '').replace(/_/g, ' ').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/^\w/, (c) => c.toUpperCase());
   // "City, State" only, never the pincode (city comes from the backend; older servers send none).
   const placeOf = (city, state) => [city, state].filter(Boolean).filter((v, i, all) => all.indexOf(v) === i).join(', ');
-  const seenAt = (u) => [u.lastLoginAt, u.stats && u.stats.lastScanAt].filter(Boolean).map((t) => new Date(t).getTime()).sort((a, b) => b - a)[0] || null;
+  // lastSeenAt is the app being opened, which the backend records on every
+  // request; the others are what an account seen before that still has.
+  const seenAt = (u) => [u.lastSeenAt, u.lastLoginAt, u.stats && u.stats.lastScanAt].filter(Boolean).map((t) => new Date(t).getTime()).sort((a, b) => b - a)[0] || null;
+  // The phone they use. Blank for an account last seen before the app began
+  // saying, which is not the same as 'neither'.
+  const PLATFORM_NAMES = { ios: 'iPhone', android: 'Android', web: 'Web' };
+  const platformName = (u) => PLATFORM_NAMES[String((u && u.platform) || '').toLowerCase()] || '';
   const IC_PIN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6.5-5.6-6.5-11a6.5 6.5 0 0 1 13 0c0 5.4-6.5 11-6.5 11z"/><circle cx="12" cy="10" r="2.3"/></svg>';
   // City from the GST address "…, city, state, pincode" (same rule as the backend), for servers that don't send `city` yet.
   const cityFromAddress = (address, state) => {
@@ -131,88 +137,59 @@
     }).join('')}</ul>`;
   }
 
-  // ---------- USER CATEGORIES (saved on this device) ----------
-  const CAT_STORE = 'mrp-analytics-cats';
-  // Prebuilt categories. Purchased / Free trial / Inactive fill themselves from each user's tags
-  // every time the list loads (so a user moves on their own when their status changes);
-  // a choice made from the card menu always wins until it is reset to automatic.
-  const DEFAULT_CATS = [['fav', 'Favorite'], ['all', 'All'], ['purchased', 'Purchased'], ['trial', 'Free trial'], ['inactive', 'Inactive']];
-  const PREBUILT = DEFAULT_CATS.map(([id]) => id);
-  const AUTO_HINT = {
-    purchased: 'Users with a permanent (paid) license are added here automatically.',
-    trial: 'Users on a free trial are added here automatically.',
-    inactive: 'Inactive users, and users whose license or trial has expired, are added here automatically.',
-  };
-  const autoCat = (u) => {
-    const status = String((u.license && u.license.status) || '');
-    const trialOver = status === 'FREE_TRIAL_LICENSE' && u.license.daysLeft != null && u.license.daysLeft <= 0;
-    if (u.isActive === false || status === 'EXPIRED' || trialOver) return 'inactive';
-    if (status === 'PERMANENT_LICENSE' || status === 'ACTIVE') return 'purchased';
-    if (status === 'FREE_TRIAL_LICENSE') return 'trial';
-    return 'all';
-  };
-  const MAX_CAT_NAME = 20;
-  const loadCats = () => {
-    let saved = {};
-    try { saved = JSON.parse(localStorage.getItem(CAT_STORE) || '{}') || {}; } catch { /* storage unavailable */ }
-    const byId = new Map((Array.isArray(saved.cats) ? saved.cats : []).filter((c) => c && c.id && c.name).map((c) => [c.id, c]));
-    const cats = DEFAULT_CATS.map(([id, name]) => ({ id, name: (byId.get(id) || {}).name || name }));
-    for (const c of byId.values()) if (!PREBUILT.includes(c.id)) cats.push({ id: String(c.id), name: String(c.name) });
-    const ids = new Set(cats.map((c) => c.id));
-    const assign = {};
-    for (const [uid, cid] of Object.entries(saved.assign || {})) if (ids.has(cid)) assign[uid] = cid;
-    return { cats, assign };
-  };
-  const catState = loadCats();
-  const saveCats = () => { try { localStorage.setItem(CAT_STORE, JSON.stringify(catState)); } catch { /* storage unavailable */ } };
-  const catById = (id) => catState.cats.find((c) => c.id === id) || catState.cats[1];
-  const catOf = (u) => catState.assign[u.id] || autoCat(u);
-  let activeCat = 'all'; // the list always opens on All
+  // ---------- LIST TILES ----------
+  let activeTab = 'all'; // the list always opens on All
   let usersData = null; let usersQuery = '';
-  // Fixed list views, shown as capsules next to All. They are not categories: no rename, delete or card menu entry.
-  // "Recently opened" needs the server to send lastOpenedAt (last time the app was opened) on each list row.
   const time = (d) => (d ? new Date(d).getTime() : 0);
   const newestBy = (list, at) => list.filter((u) => at(u)).sort((a, b) => time(at(b)) - time(at(a)));
+  // The server records a scan and "app seen" a moment apart, so a scan within this gap counts as the same visit.
+  const SAME_VISIT_MS = 10 * 60000;
   const VIEWS = [
-    { id: 'v-reg', name: 'Recently registered', sub: 'newest first', label: 'Registered', at: (u) => u.createdAt, pick: (list) => newestBy(list, (u) => u.createdAt), empty: 'No registrations yet.' },
-    { id: 'v-used', name: 'Recently used', sub: 'latest activity first', label: 'Last used', at: (u) => u.stats && u.stats.lastScanAt, pick: (list) => newestBy(list, (u) => u.stats && u.stats.lastScanAt), empty: 'No activity recorded yet.' },
+    { id: 'v-reg', name: 'Recently registered', sub: 'newest first', label: 'Registered', at: (u) => u.createdAt, pick: (list) => newestBy(list, (u) => u.createdAt), empty: 'No registrations to show.' },
+    { id: 'v-used', name: 'Recently used', sub: 'latest activity first', label: 'Last used', at: (u) => u.stats && u.stats.lastScanAt, pick: (list) => newestBy(list, (u) => u.stats && u.stats.lastScanAt), empty: 'No recent activity to show.' },
     // opened the app and did nothing since
-    { id: 'v-opened', name: 'Recently opened', sub: 'opened the app, no activity', label: 'Opened', at: (u) => u.lastOpenedAt,
-      pick: (list) => newestBy(list.filter((u) => time(u.lastOpenedAt) > time(u.stats && u.stats.lastScanAt)), (u) => u.lastOpenedAt), empty: 'No one has only opened the app. This list fills once the server sends app-open times.' },
+    { id: 'v-opened', name: 'Recently opened', sub: 'opened the app, no activity', label: 'Opened', at: (u) => u.lastSeenAt,
+      pick: (list) => newestBy(list.filter((u) => time(u.lastSeenAt) - time(u.stats && u.stats.lastScanAt) > SAME_VISIT_MS), (u) => u.lastSeenAt), empty: 'No one has only opened the app.' },
   ];
   const viewById = (id) => VIEWS.find((v) => v.id === id);
   let allDir = 'asc'; // All: by name, A to Z or Z to A
   const titleOf = (u) => String(u.businessName || u.displayName || '');
-  const listFor = (id) => {
-    const view = viewById(id);
-    if (view) return view.pick(usersData.users);
-    if (id === 'all') return [...usersData.users].sort((a, b) => titleOf(a).localeCompare(titleOf(b)) * (allDir === 'asc' ? 1 : -1));
-    return usersData.users.filter((u) => catOf(u) === id);
-  };
 
-  const IC_STAR = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></svg>';
-  const IC_TAG = '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12V4h8l10 10-8 8z"/><path d="M7.5 8h.01"/></svg>';
-  const IC_CHEV = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
-  const IC_EDIT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>';
-  const IC_CHECK = '<svg class="ck" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
-  const IC_AUTO = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v4h-4"/></svg>';
-  const IC_PLUS = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
+  // Users removed from a recent tile (long press). Saved on this device only; nothing changes on the server.
+  // They stay in All, and come back to the tile if something newer happens (a new scan or app open).
+  const HIDE_STORE = 'mrpa-hidden-v1';
+  let hidden = {};
+  try { hidden = JSON.parse(localStorage.getItem(HIDE_STORE) || '{}') || {}; } catch { hidden = {}; }
+  const isHidden = (view, u) => time(view.at(u)) <= ((hidden[view.id] || {})[u.id] || 0);
+  const hideFrom = (view, u) => {
+    (hidden[view.id] = hidden[view.id] || {})[u.id] = time(view.at(u));
+    try { localStorage.setItem(HIDE_STORE, JSON.stringify(hidden)); } catch { /* storage unavailable */ }
+  };
+  // "Remove permanently" (for test users): moved to Trash, gone from every tile, All and search until restored.
+  // Also saved on this device only; the account itself is not touched.
+  const GONE_STORE = 'mrpa-removed-v1';
+  let gone = [];
+  try { gone = JSON.parse(localStorage.getItem(GONE_STORE) || '[]') || []; } catch { gone = []; }
+  const notGone = (users) => users.filter((u) => !gone.includes(u.id));
+  const setGone = (ids) => { gone = ids; try { localStorage.setItem(GONE_STORE, JSON.stringify(gone)); } catch { /* storage unavailable */ } };
+  const picked = new Set(); // users ticked in Trash
+  const listFor = (id) => {
+    if (id === 'trash') return usersData.users.filter((u) => gone.includes(u.id));
+    const view = viewById(id);
+    if (view) return view.pick(notGone(usersData.users)).filter((u) => !isHidden(view, u));
+    return notGone(usersData.users).sort((a, b) => titleOf(a).localeCompare(titleOf(b)) * (allDir === 'asc' ? 1 : -1));
+  };
 
   const catsEl = document.getElementById('cats');
   function renderCats() {
-    const capsule = (c, editable) => {
-      const on = c.id === activeCat; const n = usersData ? listFor(c.id).length : null;
-      return `<button type="button" class="cat${on ? ' active' : ''}" data-cat="${esc(c.id)}" aria-pressed="${on}"${on && editable ? ` aria-label="${esc(c.name)}, tap to rename"` : ''}>${esc(c.name)}${n != null ? `<span class="n">${n}</span>` : ''}${on && editable ? IC_EDIT : ''}</button>`;
-    };
-    catsEl.innerHTML = capsule(catById('all'), true) + VIEWS.map((v) => capsule(v, false)).join('')
-      + catState.cats.filter((c) => c.id !== 'all').map((c) => capsule(c, true)).join('')
-      + `<button type="button" class="cat add" data-add="1">${IC_PLUS}Category</button>`;
+    catsEl.innerHTML = [{ id: 'all', name: 'All' }, ...VIEWS, { id: 'trash', name: 'Trash' }].map((c) => {
+      const on = c.id === activeTab; const n = usersData ? listFor(c.id).length : null;
+      return `<button type="button" class="cat${on ? ' active' : ''}" data-cat="${c.id}" aria-pressed="${on}">${c.name}${n != null ? `<span class="n">${n}</span>` : ''}</button>`;
+    }).join('');
   }
   catsEl.addEventListener('click', (e) => {
-    const b = e.target.closest('.cat'); if (!b) return;
-    if (b.dataset.add) return openCatSheet();
-    if (b.dataset.cat === activeCat) return viewById(activeCat) ? undefined : openCatSheet(activeCat);
-    activeCat = b.dataset.cat; renderCats(); if (usersData) drawUsers();
+    const b = e.target.closest('.cat'); if (!b || b.dataset.cat === activeTab) return;
+    activeTab = b.dataset.cat; picked.clear(); renderCats(); if (usersData) drawUsers();
   });
 
   let toastTimer;
@@ -222,93 +199,54 @@
     t.textContent = msg; clearTimeout(toastTimer); toastTimer = setTimeout(() => t.remove(), 1900);
   }
 
-  // Bottom sheet to add a category, or rename / delete one.
-  function openCatSheet(id) {
-    const cat = id ? catById(id) : null; const removable = cat && !PREBUILT.includes(cat.id);
+  // Confirm sheet shown after a long press on a card in a recent tile.
+  let closeSheet = () => {};
+  function openRemoveSheet(view, u) {
+    closeSheet();
     const wrap = document.createElement('div'); wrap.className = 'sheet-backdrop';
-    wrap.innerHTML = `<form class="sheet" role="dialog" aria-modal="true" aria-label="${cat ? 'Rename category' : 'New category'}">
-      <h2>${cat ? 'Rename category' : 'New category'}</h2>
-      <input class="field" name="name" maxlength="${MAX_CAT_NAME}" autocomplete="off" placeholder="e.g. Follow up" aria-label="Category name" value="${esc(cat ? cat.name : '')}" />
-      ${cat && AUTO_HINT[cat.id] ? `<p class="hint">${esc(AUTO_HINT[cat.id])}</p>` : ''}
-      <div class="field-err" role="alert"></div>
-      <button class="primary-btn" type="submit">${cat ? 'Save' : 'Add category'}</button>
-      <div class="sheet-row"><button type="button" class="ghost-btn" data-close>Cancel</button>${removable ? '<button type="button" class="danger-btn" data-del>Delete category</button>' : ''}</div></form>`;
-    const close = () => { wrap.remove(); document.removeEventListener('keydown', onKey); };
-    const onKey = (e) => { if (e.key === 'Escape') close(); };
+    wrap.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-label="Remove from ${view.name}">
+      <h2>${esc(titleOf(u) || u.phone)}</h2>
+      <button type="button" class="primary-btn" data-remove>Remove</button>
+      <button type="button" class="danger-btn wide" data-forever>Remove permanently</button>
+      <div class="sheet-row"><button type="button" class="ghost-btn" data-close>Cancel</button></div></div>`;
+    const onKey = (e) => { if (e.key === 'Escape') closeSheet(); };
+    closeSheet = () => { wrap.remove(); document.removeEventListener('keydown', onKey); closeSheet = () => {}; };
     document.addEventListener('keydown', onKey);
-    wrap.addEventListener('click', (e) => { if (e.target === wrap || e.target.closest('[data-close]')) close(); });
-    const input = wrap.querySelector('input'); const err = wrap.querySelector('.field-err');
-    wrap.querySelector('form').addEventListener('submit', (e) => {
-      e.preventDefault();
-      const name = input.value.trim().replace(/\s+/g, ' ');
-      if (!name) { err.textContent = 'Enter a name'; return; }
-      if (catState.cats.some((c) => c.id !== (cat && cat.id) && c.name.toLowerCase() === name.toLowerCase())) { err.textContent = 'A category with this name already exists'; return; }
-      if (cat) cat.name = name;
-      else catState.cats.push({ id: 'c' + Date.now().toString(36), name });
-      saveCats(); close(); renderCats(); if (usersData) drawUsers();
-      const addBtn = catsEl.querySelector('.cat.add'); if (!cat && addBtn) addBtn.scrollIntoView({ inline: 'end', block: 'nearest', behavior: 'smooth' });
-      toast(cat ? 'Renamed' : `“${name}” added. Pick it from a card’s menu`);
+    wrap.addEventListener('click', (e) => {
+      if (e.target === wrap || e.target.closest('[data-close]')) return closeSheet();
+      if (e.target.closest('[data-forever]')) { setGone([...gone, u.id]); closeSheet(); renderCats(); drawUsers(); return toast('Moved to Trash'); }
+      if (e.target.closest('[data-remove]')) { hideFrom(view, u); closeSheet(); renderCats(); drawUsers(); toast(`Removed from ${view.name}`); }
     });
-    const del = wrap.querySelector('[data-del]');
-    if (del) del.addEventListener('click', () => {
-      if (!del.dataset.sure) { del.dataset.sure = '1'; del.textContent = 'Tap again to delete'; return; }
-      catState.cats = catState.cats.filter((c) => c.id !== cat.id);
-      for (const uid of Object.keys(catState.assign)) if (catState.assign[uid] === cat.id) delete catState.assign[uid];
-      if (activeCat === cat.id) activeCat = 'all';
-      saveCats(); close(); renderCats(); if (usersData) drawUsers(); toast('Category deleted');
-    });
-    document.body.appendChild(wrap); input.focus(); input.select();
+    document.body.appendChild(wrap); wrap.querySelector('[data-remove]').focus();
   }
-
-  function setUserCat(userId, catId) {
-    if (catId === 'auto') delete catState.assign[userId]; else catState.assign[userId] = catId;
-    saveCats(); renderCats(); drawUsers(); toast(catId === 'auto' ? 'Back to automatic' : `Moved to ${catById(catId).name}`);
-  }
-  // Dropdown that opens under a card's category chip.
-  let menuEl = null; let menuBtn = null;
-  const onMenuOutside = (e) => { if (menuEl && !menuEl.contains(e.target) && !e.target.closest('.cat-pick')) closeMenu(); };
-  const onMenuScroll = (e) => { if (menuEl && !menuEl.contains(e.target)) closeMenu(); };
-  const onMenuResize = () => closeMenu();
-  const onMenuKey = (e) => {
-    if (!menuEl) return;
-    if (e.key === 'Escape') { e.preventDefault(); closeMenu(true); return; }
-    if (e.key === 'Tab') { closeMenu(); return; }
-    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
-    e.preventDefault();
-    const items = [...menuEl.querySelectorAll('.menu-item')]; const at = items.indexOf(document.activeElement);
-    items[(at + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length].focus();
+  const removeCard = (card) => {
+    const view = viewById(activeTab); const u = view && usersData && usersData.users.find((x) => x.id === card.dataset.id);
+    if (u) openRemoveSheet(view, u);
   };
-  function closeMenu(focusBack) {
-    if (!menuEl) return;
-    menuEl.remove(); menuEl = null;
-    document.removeEventListener('pointerdown', onMenuOutside, true); document.removeEventListener('keydown', onMenuKey, true);
-    window.removeEventListener('scroll', onMenuScroll, true); window.removeEventListener('resize', onMenuResize);
-    if (menuBtn) { menuBtn.setAttribute('aria-expanded', 'false'); if (focusBack === true) menuBtn.focus(); }
-    menuBtn = null;
-  }
-  function openMenu(btn) {
-    const same = menuBtn === btn; closeMenu(); if (same) return;
-    const uid = btn.dataset.id; const user = usersData && usersData.users.find((x) => x.id === uid); if (!user) return;
-    const cur = catOf(user); const manual = Boolean(catState.assign[uid]);
-    const m = document.createElement('div'); m.className = 'menu'; m.setAttribute('role', 'menu'); m.setAttribute('aria-label', 'Move to category');
-    m.innerHTML = '<div class="menu-title">Move to</div>' + catState.cats.map((c) => `<button type="button" role="menuitemradio" aria-checked="${c.id === cur}" class="menu-item${c.id === cur ? ' on' : ''}" data-cat="${esc(c.id)}">${c.id === 'fav' ? IC_STAR : IC_TAG}<span>${esc(c.name)}</span>${c.id === cur ? IC_CHECK : ''}</button>`).join('')
-      + (manual ? `<div class="menu-sep"></div><button type="button" role="menuitem" class="menu-item" data-cat="auto">${IC_AUTO}<span>Automatic · ${esc(catById(autoCat(user)).name)}</span></button>` : '');
-    m.addEventListener('click', (e) => { const it = e.target.closest('.menu-item'); if (!it) return; closeMenu(); if (it.dataset.cat !== cur) setUserCat(uid, it.dataset.cat); });
-    document.body.appendChild(m);
-    const r = btn.getBoundingClientRect(); const w = m.offsetWidth; const h = m.offsetHeight;
-    const left = Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8));
-    const below = r.bottom + 6 + h <= window.innerHeight - 8; const top = below ? r.bottom + 6 : Math.max(8, r.top - 6 - h);
-    m.style.left = left + 'px'; m.style.top = top + 'px'; m.style.transformOrigin = `${Math.round(r.right - left)}px ${below ? '0' : '100%'}`;
-    menuEl = m; menuBtn = btn; btn.setAttribute('aria-expanded', 'true');
-    document.addEventListener('pointerdown', onMenuOutside, true); document.addEventListener('keydown', onMenuKey, true);
-    window.addEventListener('scroll', onMenuScroll, true); window.addEventListener('resize', onMenuResize);
-    (m.querySelector('.on') || m.querySelector('.menu-item')).focus({ preventScroll: true });
-  }
-  view.addEventListener('click', (e) => {
-    const pick = e.target.closest('.cat-pick'); if (pick) return openMenu(pick);
-    const card = e.target.closest('.uc'); if (card) location.hash = '#/user/' + card.dataset.id;
+
+  // Long press (hold 550 ms without moving) on a card; a normal tap still opens the user.
+  let pressTimer = null; let pressAt = null; let longPressed = false;
+  const cancelPress = () => { clearTimeout(pressTimer); pressTimer = null; };
+  view.addEventListener('pointerdown', (e) => {
+    longPressed = false; cancelPress();
+    const card = e.target.closest('.uc'); if (!card || e.button || !viewById(activeTab)) return;
+    pressAt = { x: e.clientX, y: e.clientY };
+    pressTimer = setTimeout(() => { longPressed = true; if (navigator.vibrate) navigator.vibrate(20); removeCard(card); }, 550);
   });
-  view.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.classList.contains('uc')) location.hash = '#/user/' + e.target.dataset.id; });
+  view.addEventListener('pointermove', (e) => { if (pressTimer && Math.hypot(e.clientX - pressAt.x, e.clientY - pressAt.y) > 10) cancelPress(); });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach((type) => view.addEventListener(type, cancelPress));
+  window.addEventListener('scroll', cancelPress, true);
+  view.addEventListener('contextmenu', (e) => { if (e.target.closest('.uc') && viewById(activeTab)) e.preventDefault(); });
+  view.addEventListener('click', (e) => {
+    const card = e.target.closest('.uc'); if (!card) return;
+    if (longPressed) { longPressed = false; return; }
+    location.hash = '#/user/' + card.dataset.id;
+  });
+  view.addEventListener('keydown', (e) => {
+    if (!e.target.classList.contains('uc')) return;
+    if (e.key === 'Enter') location.hash = '#/user/' + e.target.dataset.id;
+    if (e.key === 'Delete') removeCard(e.target);
+  });
 
   // ---------- city on the home cards ----------
   // Newer servers send `city` with every user. Older ones send only the state, so the app fetches each
@@ -372,24 +310,40 @@
     let d; try { d = await api(`/api/users?q=${encodeURIComponent(q)}`); } catch (e) { return errorBox(e); }
     usersData = d; renderCats(); drawUsers(); fillCities(d.users);
   }
-  function drawUsers() {
-    closeMenu();
-    const q = usersQuery; const view_ = viewById(activeCat); const cat = view_ || catById(activeCat); const inAll = activeCat === 'all';
-    const list = listFor(activeCat);
-    const n = list.length; const plural = n === 1 ? '' : 's';
-    const sub = q ? `${fmtNum(n)} result${plural} for “${esc(q)}”${inAll ? '' : ` in ${esc(cat.name)}`}`
-      : inAll ? `${fmtNum(n)} registered user${plural}` : view_ ? `${fmtNum(n)} user${plural} · ${view_.sub}` : `${fmtNum(n)} in ${esc(cat.name)}`;
-    const empty = q ? `No user found for “${q}”${inAll ? '. Try the 10-digit phone number or part of the name.' : ` in ${cat.name}. Try the All tab.`}`
-      : inAll ? 'No users in the database' : view_ ? view_.empty : AUTO_HINT[activeCat] ? `No users here right now. ${AUTO_HINT[activeCat]}` : `No users in ${cat.name} yet. Use the menu on a card to add one.`;
+  function drawTrash() {
+    const list = listFor('trash'); const n = list.length;
+    for (const id of picked) if (!list.some((u) => u.id === id)) picked.delete(id);
     view.innerHTML = `
-      <div class="page-head"><div><h1>${q ? 'Search results' : inAll ? 'Users' : esc(cat.name)}</h1><div class="sub">${sub}</div></div>${inAll ? `<button type="button" class="sort-btn" id="allSort" aria-label="Change sort order">${allDir === 'asc' ? 'A → Z' : 'Z → A'}</button>` : ''}</div>
-      ${n ? `<div class="user-list">${list.map((u) => userCard(u)).join('')}</div>` : emptyMsg(empty)}`;
+      <div class="page-head"><div><h1>Trash</h1><div class="sub">${fmtNum(n)} user${n === 1 ? '' : 's'}${n ? ' · tick to restore' : ''}</div></div>${n ? `<button type="button" class="sort-btn" id="restoreBtn"${picked.size ? '' : ' disabled'}>Restore${picked.size ? ` (${picked.size})` : ''}</button>` : ''}</div>
+      ${n ? `<div class="user-list">${list.map((u) => `<label class="trash-row"><input type="checkbox" value="${esc(u.id)}"${picked.has(u.id) ? ' checked' : ''}><span><b>${esc(titleOf(u) || u.phone)}</b><small>${esc(u.phone)}</small></span></label>`).join('')}</div>` : emptyMsg(usersQuery ? `No user in Trash matches “${usersQuery}”.` : 'Trash is empty')}`;
+    const btn = document.getElementById('restoreBtn'); if (!btn) return;
+    view.querySelectorAll('.trash-row input').forEach((box) => box.addEventListener('change', () => {
+      if (box.checked) picked.add(box.value); else picked.delete(box.value);
+      btn.disabled = !picked.size; btn.textContent = picked.size ? `Restore (${picked.size})` : 'Restore';
+    }));
+    btn.addEventListener('click', () => {
+      const count = picked.size;
+      setGone(gone.filter((id) => !picked.has(id))); picked.clear(); renderCats(); drawUsers(); toast(`${count} user${count === 1 ? '' : 's'} restored`);
+    });
+  }
+  function drawUsers() {
+    closeSheet();
+    if (activeTab === 'trash') return drawTrash();
+    const q = usersQuery; const view_ = viewById(activeTab); const name = view_ ? view_.name : 'All';
+    const list = listFor(activeTab);
+    const n = list.length; const plural = n === 1 ? '' : 's';
+    const sub = q ? `${fmtNum(n)} result${plural} for “${esc(q)}”${view_ ? ` in ${name}` : ''}`
+      : view_ ? `${fmtNum(n)} user${plural} · ${view_.sub}${n ? ' · hold a card to remove' : ''}` : `${fmtNum(n)} registered user${plural}`;
+    const empty = q ? `No user found for “${q}”${view_ ? ` in ${name}. Try the All tab.` : '. Try the 10-digit phone number or part of the name.'}`
+      : view_ ? view_.empty : 'No users in the database';
+    view.innerHTML = `
+      <div class="page-head"><div><h1>${q ? 'Search results' : view_ ? name : 'Users'}</h1><div class="sub">${sub}</div></div>${view_ ? '' : `<button type="button" class="sort-btn" id="allSort" aria-label="Change sort order">${allDir === 'asc' ? 'A → Z' : 'Z → A'}</button>`}</div>
+      ${n ? `<div class="user-list">${list.map(userCard).join('')}</div>` : emptyMsg(empty)}`;
     const sortBtn = document.getElementById('allSort');
     if (sortBtn) sortBtn.addEventListener('click', () => { allDir = allDir === 'asc' ? 'desc' : 'asc'; drawUsers(); });
   }
-  // Home card: business as the title, owner below, category menu, phone + last seen, then "City, State".
+  // Home card: business as the title, owner below, phone + last seen, then "City, State".
   function userCard(u) {
-    const cid = catOf(u); const cat = catById(cid);
     const title = u.businessName || u.displayName;
     const role = humanize(String(u.role || '').toLowerCase());
     const person = u.businessName ? (u.fullName || (u.handle ? '@' + u.handle : '') || role) : (u.fullName && u.handle ? '@' + u.handle : role);
@@ -397,9 +351,8 @@
     const place = placeOf(cityFor(u), u.stateName);
     return `<article class="uc" data-id="${esc(u.id)}" tabindex="0" role="link" aria-label="Open ${esc(title)}">
       <div class="uc-head"><div class="avatar sm" style="background:${avatarColor(u.id)}">${esc(initials(title))}</div>
-        <div class="uc-id"><div class="uc-name">${esc(title)}</div>${person ? `<div class="uc-sub">${esc(person)}</div>` : ''}</div>
-        <button type="button" class="cat-pick${cid === 'fav' ? ' fav' : ''}" data-id="${esc(u.id)}" aria-haspopup="menu" aria-expanded="false" aria-label="Category: ${esc(cat.name)}. Change category for ${esc(title)}">${cid === 'fav' ? IC_STAR : IC_TAG}<span>${esc(cat.name)}</span>${IC_CHEV}</button></div>
-      <div class="uc-line"><span class="uc-phone">${esc(u.phone)}${u.phoneVerified ? ' <span class="verified" aria-label="verified">✓</span>' : ''}</span><span class="uc-seen">${viewById(activeCat) ? esc(viewById(activeCat).label + ' ' + relTime(viewById(activeCat).at(u))) : seen ? 'Last seen ' + esc(relTime(seen)) : 'Not seen yet'}</span></div>
+        <div class="uc-id"><div class="uc-name">${esc(title)}</div>${person ? `<div class="uc-sub">${esc(person)}</div>` : ''}</div></div>
+      <div class="uc-line"><span class="uc-phone">${esc(u.phone)}${u.phoneVerified ? ' <span class="verified" aria-label="verified">✓</span>' : ''}</span><span class="uc-seen">${platformName(u) ? `<span class="uc-plat">${esc(platformName(u))}</span>` : ''}${viewById(activeTab) ? esc(viewById(activeTab).label + ' ' + relTime(viewById(activeTab).at(u))) : seen ? 'Last seen ' + esc(relTime(seen)) : 'Not seen yet'}</span></div>
       ${place ? `<div class="uc-loc">${IC_PIN}<span>${esc(place)}</span></div>` : ''}</article>`;
   }
 
@@ -428,6 +381,7 @@
           ${place ? info('Location', place) : ''}
           ${info('Joined', esc(fmtDate(u.createdAt)))}
           ${info('Last seen', esc(relTime(k.lastSeenAt)))}
+          ${info('Phone type', esc(platformName(k) || '—'))}
         </dl>
       </section>
 
@@ -592,7 +546,7 @@
   function route() {
     const hash = location.hash || '#/';
     const m = hash.match(/^#\/user\/([^/?]+)/);
-    Charts.hideTip(); closeMenu();
+    Charts.hideTip(); closeSheet();
     if (m) { detailTab = detailTab || 'timeline'; return renderUser(decodeURIComponent(m[1])); }
     // Home page is the user list; "#/?q=..." (or the older "#/users?q=...") is a search.
     const q = new URLSearchParams(hash.split('?')[1] || '').get('q') || '';
