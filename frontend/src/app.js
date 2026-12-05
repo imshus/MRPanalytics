@@ -179,17 +179,17 @@
   const time = (d) => (d ? new Date(d).getTime() : 0);
   const newestBy = (list, at) => list.filter((u) => at(u)).sort((a, b) => time(at(b)) - time(at(a)));
   // When the app was last opened: the server sends it as lastSeenAt. MRPscan writes it on any request the
-  // app makes (at most once every 5 min), so a visit counts as "opened, no scan since" only when it came
-  // 30 min or more after the last scan, not while the shop is still in the app after scanning.
+  // app makes (at most once every 5 min), from the iPhone app and the Android app alike, with the kind of
+  // phone beside it. Recently opened lists every shop by that time, newest first, whether or not they
+  // scanned afterwards (owner, 5 Dec 2026; it used to keep only opens with no scan since).
   const openedAt = (u) => u.lastOpenedAt || u.lastSeenAt || null;
-  const OPEN_AFTER_SCAN_MS = 30 * 60000;
   const VIEWS = [
     { id: 'v-reg', name: 'Recently registered', sub: 'newest first', label: 'Registered', at: (u) => u.createdAt, pick: (list) => newestBy(list, (u) => u.createdAt), empty: 'No registrations yet.' },
     { id: 'v-used', name: 'Recently used', sub: 'latest activity first', label: 'Last used', at: (u) => u.stats && u.stats.lastScanAt, pick: (list) => newestBy(list, (u) => u.stats && u.stats.lastScanAt), empty: 'No activity recorded yet.' },
-    // opened the app and did nothing since
-    { id: 'v-opened', name: 'Recently opened', sub: 'opened the app, no activity', label: 'Opened', at: openedAt,
-      pick: (list) => newestBy(list.filter((u) => openedAt(u) && time(openedAt(u)) - time(u.stats && u.stats.lastScanAt) >= OPEN_AFTER_SCAN_MS), openedAt),
-      empty: () => (usersData.users.some(openedAt) ? 'No one has opened the app without scanning since.' : 'This list fills once the server sends app-open times.') },
+    // everyone who opened the app (iPhone or Android), latest first
+    { id: 'v-opened', name: 'Recently opened', sub: 'latest app open first', label: 'Opened', at: openedAt,
+      pick: (list) => newestBy(list, openedAt),
+      empty: () => 'This list fills once the server sends app-open times.' },
   ];
   const viewById = (id) => VIEWS.find((v) => v.id === id);
   let allDir = 'asc'; // All: by name, A to Z or Z to A
