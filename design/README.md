@@ -14,10 +14,11 @@ This folder holds the notes, screenshots and a no-database preview.
 | **All** (opens first) | every registered user | name, `A → Z` / `Z → A` button | Last seen |
 | **Recently registered** | every user | `createdAt`, newest first | Registered |
 | **Recently used** | users who have scanned | `stats.lastScanAt`, latest first | Last used |
-| **Recently opened** | opened the app, no scan in that visit | `lastSeenAt`, latest first | Opened |
+| **Recently opened** | every user who opened the app (iPhone or Android) | `lastSeenAt`, latest first | Opened |
 | **Trash** | users removed permanently | | |
 
-"Recently opened" means `lastSeenAt` is more than 10 minutes after `stats.lastScanAt`, or there is no scan.
+"Recently opened" lists everyone with a `lastSeenAt`, whether or not they scanned afterwards (owner, 5 Dec 2026).
+MRPscan writes `lastSeenAt` on any request the app makes, at most once every 5 minutes.
 
 The category tiles (Favorite, Purchased, Free trial, Inactive, `+ Category`) and the category
 dropdown on the cards are **removed**.

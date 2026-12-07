@@ -142,14 +142,14 @@
   let usersData = null; let usersQuery = '';
   const time = (d) => (d ? new Date(d).getTime() : 0);
   const newestBy = (list, at) => list.filter((u) => at(u)).sort((a, b) => time(at(b)) - time(at(a)));
-  // The server records a scan and "app seen" a moment apart, so a scan within this gap counts as the same visit.
-  const SAME_VISIT_MS = 10 * 60000;
   const VIEWS = [
     { id: 'v-reg', name: 'Recently registered', sub: 'newest first', label: 'Registered', at: (u) => u.createdAt, pick: (list) => newestBy(list, (u) => u.createdAt), empty: 'No registrations to show.' },
     { id: 'v-used', name: 'Recently used', sub: 'latest activity first', label: 'Last used', at: (u) => u.stats && u.stats.lastScanAt, pick: (list) => newestBy(list, (u) => u.stats && u.stats.lastScanAt), empty: 'No recent activity to show.' },
-    // opened the app and did nothing since
-    { id: 'v-opened', name: 'Recently opened', sub: 'opened the app, no activity', label: 'Opened', at: (u) => u.lastSeenAt,
-      pick: (list) => newestBy(list.filter((u) => time(u.lastSeenAt) - time(u.stats && u.stats.lastScanAt) > SAME_VISIT_MS), (u) => u.lastSeenAt), empty: 'No one has only opened the app.' },
+    // Every shop that opened the app (iPhone or Android), latest open first, whether or not it scanned
+    // afterwards (owner, 5 Dec 2026). lastSeenAt is written by MRPscan on any request the app makes.
+    { id: 'v-opened', name: 'Recently opened', sub: 'latest app open first', label: 'Opened', at: (u) => u.lastSeenAt,
+      pick: (list) => newestBy(list, (u) => u.lastSeenAt),
+      get empty() { return usersData && usersData.users.some((u) => u.lastSeenAt) ? 'No app opens to show.' : 'This list fills once the server sends app-open times.'; } },
   ];
   const viewById = (id) => VIEWS.find((v) => v.id === id);
   let allDir = 'asc'; // All: by name, A to Z or Z to A
