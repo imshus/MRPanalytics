@@ -357,32 +357,42 @@
   }
 
   // ---------- USER DETAIL ----------
-  let detailTab = 'timeline'; let detailDays = 30;
+  let detailTab = 'overview'; let detailDays = 30;
   const fold = (title, body, count = '', cls = '') => `<details class="fold${cls ? ' ' + cls : ''}"><summary><span>${esc(title)}</span>${count !== '' ? `<span class="count">${esc(count)}</span>` : ''}</summary><div class="fold-body">${body}</div></details>`;
   const sec = (title, body, sub = '') => `<div class="sec"><div class="sec-head"><h3>${esc(title)}</h3>${sub ? `<span class="sub">${esc(sub)}</span>` : ''}</div>${body}</div>`;
-  const info = (label, value) => `<div><dt>${esc(label)}</dt><dd>${value}</dd></div>`;
+  const info = (label, value, cls = '') => `<div${cls ? ` class="${cls}"` : ''}><dt>${esc(label)}</dt><dd>${value}</dd></div>`;
 
   async function renderUser(id) {
     setNav('users'); document.body.classList.add('is-detail'); loading();
     let d; try { d = await api(`/api/users/${encodeURIComponent(id)}?days=${detailDays}`); } catch (e) { return errorBox(e); }
     const u = d.user, k = d.kpis, a = d.activity;
-    const tabs = [['timeline', 'Timeline'], ['scans', 'Scans'], ['payments', 'Payments'], ['invoices', 'Invoices'], ['wishlist', 'Wishlist'], ['team', 'Team'], ['more', 'More']];
+    const tabs = [['overview', 'Overview'], ['timeline', 'Timeline'], ['scans', 'Scans'], ['payments', 'Payments'], ['invoices', 'Invoices'], ['wishlist', 'Wishlist'], ['team', 'Team'], ['more', 'More']];
     const chip = (tone, text) => `<span class="chip ${tone}"><span class="dot"></span>${text}</span>`;
+    const company = u.businessName || ''; const person = u.fullName || u.displayName || '';
+    const title = company || person || u.phone;
     const place = d.business ? esc(placeOf(d.business.city || cityFromAddress(d.business.address, d.business.stateName), d.business.stateName)) : '';
     view.innerHTML = `
       <section class="card pc">
-        <div class="pc-top"><div class="avatar" style="background:${avatarColor(u.id)}">${esc(initials(u.displayName))}</div>
-          <div class="pc-id"><h1>${esc(u.displayName)}</h1><div class="pc-chips">${licenseChip(d.license)}${u.isActive ? chip('good', 'Active') : chip('critical', 'Inactive')}${u.phoneVerified ? '' : chip('warning', 'Phone unverified')}</div></div></div>
+        <div class="pc-top"><div class="avatar" style="background:${avatarColor(u.id)}">${esc(initials(title))}</div>
+          <div class="pc-id"><h1>${esc(title)}</h1>${company && person && person !== company ? `<p class="pc-person">${esc(person)}</p>` : ''}
+            <div class="pc-chips">${licenseChip(d.license)}${u.isActive ? chip('good', 'Active') : chip('critical', 'Inactive')}${u.phoneVerified ? '' : chip('warning', 'Phone unverified')}</div></div></div>
         <dl class="pc-info">
-          ${info('Phone', `<span class="mono">${esc(u.phone)}</span>`)}
-          ${u.userId ? info('Login ID', '@' + esc(u.userId)) : ''}
-          ${u.businessName ? info('Business', esc(u.businessName)) : ''}
-          ${u.gstNumber ? info('GST', `<span class="mono">${esc(u.gstNumber)}</span>`) : ''}
-          ${place ? info('Location', place) : ''}
-          ${info('Joined', esc(fmtDate(u.createdAt)))}
+          ${info('Mobile', `<span class="mono">${esc(u.phone)}</span>`)}
           ${info('Last seen', esc(relTime(k.lastSeenAt)))}
           ${info('Phone type', esc(platformName(k) || '—'))}
+          ${place ? info('Location', place, 'wide') : ''}
         </dl>
+        <details class="pc-more">
+          <summary>More details</summary>
+          <dl class="pc-info inner">
+            ${u.gstNumber ? info('GST', `<span class="mono">${esc(u.gstNumber)}</span>`, 'wide') : ''}
+            ${u.userId ? info('Login ID', '@' + esc(u.userId)) : ''}
+            ${d.business && d.business.businessType ? info('Business type', esc(d.business.businessType)) : ''}
+            ${info('Role', esc(u.role || '—'))}
+            ${info('Joined', esc(fmtDate(u.createdAt)))}
+            ${k.referralCode ? info('Referral code', `<span class="mono">${esc(k.referralCode)}</span>`) : ''}
+          </dl>
+        </details>
       </section>
 
       <div class="tiles summary">
@@ -392,35 +402,12 @@
         ${tile('Invoices', fmtNum(k.invoices), `${fmtINRc(k.invoiceTotal)} billed`)}
       </div>
 
-      ${card('Scans per day', '<div class="chart-box" id="uScans"></div>', '', `<span class="range" id="udRange">${[7, 30, 90].map((n) => `<button type="button" data-days="${n}" class="${n === detailDays ? 'active' : ''}">${n}d</button>`).join('')}</span>`)}
-
-      ${fold('More numbers and charts', `
-        <div class="tiles compact-tiles">
-          ${tile('Active scan days', fmtNum(k.activeDays), k.firstScanAt ? `first scan ${fmtDate(k.firstScanAt)}` : 'no scans yet', true)}
-          ${tile('Avg credits per scan', fmtCredits(k.avgScanCharge), `${fmtCredits(k.creditsAdded)} added in total`, true)}
-          ${tile('Tokens processed', fmtCompact(k.tokens), `$${fmtDec(k.scanCostUsd)} model cost`, true)}
-          ${tile('Wishlist', fmtNum(k.wishlists), `${fmtINRc(k.wishlistValue)} total MRP`, true)}
-          ${tile('Payments failed', fmtNum(k.paymentsFailed), `${fmtNum(k.paymentsPending)} pending`, true)}
-          ${tile('e-Invoices', fmtNum(k.eInvoiced), `${fmtNum(k.invoicePdfFailed)} PDF failed`, true)}
-          ${tile('OTP logins', fmtNum(k.otpVerified), `${fmtNum(k.otpSent)} sent · ${fmtNum(k.otpFailed)} failed`, true)}
-          ${tile('Employees', fmtNum(k.employees), `${fmtNum(k.activeEmployees)} active`, true)}
-        </div>
-        <div class="stack charts">
-          ${card('Credit balance over time', '<div class="chart-box" id="uBalance"></div>', 'after every credit change')}
-          ${card('Scans by hour of day', '<div class="chart-box" id="uHours"></div>', 'IST · all time')}
-          ${card('Scans by weekday', '<div class="chart-box" id="uWeekday"></div>', 'all time')}
-        </div>`)}
 
       <div class="tabs" id="udTabs" role="tablist">${tabs.map(([key, label]) => `<button type="button" role="tab" data-tab="${key}" class="${key === detailTab ? 'active' : ''}">${esc(label)}</button>`).join('')}</div>
       <div id="udTabBody"></div>`;
 
-    view.querySelectorAll('#udRange button').forEach((b) => b.addEventListener('click', () => { detailDays = Number(b.dataset.days); renderUser(id); }));
     view.querySelectorAll('#udTabs button').forEach((b) => b.addEventListener('click', () => { detailTab = b.dataset.tab; view.querySelectorAll('#udTabs button').forEach((x) => x.classList.toggle('active', x === b)); renderTab(d); }));
 
-    Charts.columnChart(document.getElementById('uScans'), { points: d.series.scansByDay.map((p) => ({ label: dayLabel(p.day), title: fmtDate(p.day), value: p.value })), format: (v) => `${fmtNum(v)} scans`, height: 190 });
-    Charts.lineChart(document.getElementById('uBalance'), { points: d.series.balanceHistory.map((b) => ({ x: b.at, y: b.balance, title: fmtDTFull(b.at), sub: `${humanize(b.type)} ${fmtCredits(b.amount)}` })), format: fmtCredits, step: true, color: 'var(--series-2)', timeLabel: shortDate, height: 190 });
-    Charts.columnChart(document.getElementById('uHours'), { points: d.series.hourHist.map((h) => ({ label: String(h.hour).padStart(2, '0'), title: `${String(h.hour).padStart(2, '0')}:00 – ${String(h.hour).padStart(2, '0')}:59`, value: h.value })), format: (v) => `${fmtNum(v)} scans`, color: 'var(--series-3)', labelEvery: 3, height: 170 });
-    Charts.columnChart(document.getElementById('uWeekday'), { points: d.series.weekdayHist.map((w) => ({ label: w.day, value: w.value })), format: (v) => `${fmtNum(v)} scans`, color: 'var(--series-7)', height: 170 });
     renderTab(d);
   }
 
@@ -493,6 +480,30 @@
   function renderTab(d) {
     const el = document.getElementById('udTabBody'); const a = d.activity; const k = d.kpis;
     switch (detailTab) {
+      case 'overview': {
+        el.innerHTML = `<div class="stack">
+      ${card('Scans per day', '<div class="chart-box" id="uScans"></div>', '', `<span class="range" id="udRange">${[7, 30, 90].map((n) => `<button type="button" data-days="${n}" class="${n === detailDays ? 'active' : ''}">${n}d</button>`).join('')}</span>`)}
+        <div class="tiles compact-tiles">
+          ${tile('Active scan days', fmtNum(k.activeDays), k.firstScanAt ? `first scan ${fmtDate(k.firstScanAt)}` : 'no scans yet', true)}
+          ${tile('Avg credits per scan', fmtCredits(k.avgScanCharge), `${fmtCredits(k.creditsAdded)} added in total`, true)}
+          ${tile('Tokens processed', fmtCompact(k.tokens), `$${fmtDec(k.scanCostUsd)} model cost`, true)}
+          ${tile('Wishlist', fmtNum(k.wishlists), `${fmtINRc(k.wishlistValue)} total MRP`, true)}
+          ${tile('Payments failed', fmtNum(k.paymentsFailed), `${fmtNum(k.paymentsPending)} pending`, true)}
+          ${tile('e-Invoices', fmtNum(k.eInvoiced), `${fmtNum(k.invoicePdfFailed)} PDF failed`, true)}
+          ${tile('OTP logins', fmtNum(k.otpVerified), `${fmtNum(k.otpSent)} sent · ${fmtNum(k.otpFailed)} failed`, true)}
+          ${tile('Employees', fmtNum(k.employees), `${fmtNum(k.activeEmployees)} active`, true)}
+        </div>
+          ${card('Credit balance over time', '<div class="chart-box" id="uBalance"></div>', 'after every credit change')}
+          ${card('Scans by hour of day', '<div class="chart-box" id="uHours"></div>', 'IST · all time')}
+          ${card('Scans by weekday', '<div class="chart-box" id="uWeekday"></div>', 'all time')}
+        </div>`;
+        el.querySelectorAll('#udRange button').forEach((b) => b.addEventListener('click', () => { detailDays = Number(b.dataset.days); renderUser(d.user.id); }));
+        Charts.columnChart(document.getElementById('uScans'), { points: d.series.scansByDay.map((p) => ({ label: dayLabel(p.day), title: fmtDate(p.day), value: p.value })), format: (v) => `${fmtNum(v)} scans`, height: 190 });
+        Charts.lineChart(document.getElementById('uBalance'), { points: d.series.balanceHistory.map((b) => ({ x: b.at, y: b.balance, title: fmtDTFull(b.at), sub: `${humanize(b.type)} ${fmtCredits(b.amount)}` })), format: fmtCredits, step: true, color: 'var(--series-2)', timeLabel: shortDate, height: 190 });
+        Charts.columnChart(document.getElementById('uHours'), { points: d.series.hourHist.map((h) => ({ label: String(h.hour).padStart(2, '0'), title: `${String(h.hour).padStart(2, '0')}:00 – ${String(h.hour).padStart(2, '0')}:59`, value: h.value })), format: (v) => `${fmtNum(v)} scans`, color: 'var(--series-3)', labelEvery: 3, height: 170 });
+        Charts.columnChart(document.getElementById('uWeekday'), { points: d.series.weekdayHist.map((w) => ({ label: w.day, value: w.value })), format: (v) => `${fmtNum(v)} scans`, color: 'var(--series-7)', height: 170 });
+        break;
+      }
       case 'timeline': {
         const list = d.timeline.slice(0, 100);
         el.innerHTML = card('Recent activity', timelineList(list), d.timeline.length > list.length ? `latest ${list.length} of ${d.timeline.length}` : `${list.length} events`);

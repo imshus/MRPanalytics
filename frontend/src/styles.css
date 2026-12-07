@@ -298,6 +298,16 @@ td.num b { color: var(--metal-gold); }
 .pc-info { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; margin: 16px 0 0; padding-top: 14px; border-top: 1px dashed var(--border); }
 .pc-info dt { font-size: 10.5px; color: var(--muted); font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; }
 .pc-info dd { margin: 2px 0 0; font-size: 14px; font-weight: 700; overflow-wrap: anywhere; }
+/* Profile card: person under the company, and the rest folded under "More details" (Lucky, PR #2). */
+.pc-person { margin: 3px 0 0; font-size: 14px; font-weight: 600; color: var(--ink-2); }
+.pc-info .wide { grid-column: 1 / -1; }
+.pc-info.inner { margin-top: 12px; padding-top: 0; border-top: 0; }
+.pc-more { margin-top: 14px; padding-top: 12px; border-top: 1px dashed var(--border); }
+.pc-more > summary { display: flex; align-items: center; justify-content: space-between; list-style: none; cursor: pointer; font-size: 13.5px; font-weight: 700; color: var(--ink-2); }
+.pc-more > summary::-webkit-details-marker { display: none; }
+.pc-more > summary::after { content: ''; width: 8px; height: 8px; margin-right: 4px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); transition: transform 0.2s ease; }
+.pc-more[open] > summary::after { transform: rotate(-135deg); }
+.stack > .tiles { margin-bottom: 0; }
 .tiles.summary { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); margin: 14px 0; }
 .tiles.compact-tiles { margin-bottom: 14px; }
 .tiles.summary .tile .value { font-size: 26px; }

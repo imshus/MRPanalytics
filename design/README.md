@@ -23,6 +23,18 @@ MRPscan writes `lastSeenAt` on any request the app makes, at most once every 5 m
 The category tiles (Favorite, Purchased, Free trial, Inactive, `+ Category`) and the category
 dropdown on the cards are **removed**.
 
+## User detail (from PR #2)
+
+- Profile card: company as the title, person under it, license and status, then Mobile, Last seen,
+  Phone type and Location ("City, State", never the pincode). GST, login ID, business type, role,
+  joined and referral code sit under **More details**.
+- 4 summary tiles (Scans, Credits left, Paid, Invoices).
+- Tabs: **Overview** (opens first: scans per day 7/30/90 days, the extra numbers and charts), Timeline,
+  Scans, Payments, Invoices, Wishlist, Team, More.
+
+PR #2's other parts were not taken: its category delete (categories are gone), its `city` backend
+line (the city already comes from the GST address) and removing the subtitle under the app name.
+
 ## Removing users
 
 Hold a card (about half a second) in any "Recently" tile:
