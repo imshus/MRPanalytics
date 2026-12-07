@@ -42,6 +42,9 @@ const users = PEOPLE.map(([name, biz, state, lic], i) => {
 // opened the app and did nothing: lastOpenedAt newer than any scan
 [[4, 0], [1, 1], [6, 3]].forEach(([i, d]) => { users[i].lastOpenedAt = iso(now - d * DAY - 3600000); users[i].stats.lastScanAt = i === 4 ? null : iso(now - (d + 6) * DAY); });
 
+// lastPlatformMock: what the server records when the app is used
+users.forEach((u, i) => { u.lastSeenAt = u.lastOpenedAt || u.stats.lastScanAt || u.lastLoginAt; u.platform = i % 3 === 0 ? 'ios' : 'android'; });
+
 function detail(u, days) {
   const scansByDay = []; for (let d = days - 1; d >= 0; d--) { const t = new Date(now - d * DAY); scansByDay.push({ day: t.toISOString().slice(0, 10), value: rnd() < 0.25 ? 0 : int(0, 40) }); }
   const scans = Array.from({ length: 25 }, () => { const before = +(rnd() * 400).toFixed(2); const ch = +(0.5 + rnd()).toFixed(2); return { createdAt: ago(int(0, 30)), model: pick(['gemini-2.5-flash', 'gpt-4o-mini']), promptTokens: int(800, 2400), completionTokens: int(120, 600), totalUsd: rnd() / 100, totalScanCharge: ch, balanceBefore: before, balanceAfter: before - ch, billingStatus: pick(['SUCCESS', 'SUCCESS', 'SUCCESS', 'FAILED']), scanId: 'scn_' + int(1e6, 9e6) }; }).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
