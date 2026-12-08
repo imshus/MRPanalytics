@@ -172,9 +172,28 @@
   try { gone = JSON.parse(localStorage.getItem(GONE_STORE) || '[]') || []; } catch { gone = []; }
   const notGone = (users) => users.filter((u) => !gone.includes(u.id));
   const setGone = (ids) => { gone = ids; try { localStorage.setItem(GONE_STORE, JSON.stringify(gone)); } catch { /* storage unavailable */ } };
-  const picked = new Set(); // users ticked in Trash
+  const picked = new Set(); // Trash rows ticked for restore ("gone:<id>" or "<tile id>:<id>")
+  // Trash shows both: users removed permanently, and users removed from one tile (still hidden there),
+  // so either can be restored. Key "gone:<id>" or "<tile id>:<id>".
+  const trashEntries = () => {
+    const out = usersData.users.filter((u) => gone.includes(u.id)).map((u) => ({ key: 'gone:' + u.id, u, from: '' }));
+    for (const v of VIEWS) {
+      for (const u of usersData.users) {
+        if (!gone.includes(u.id) && (hidden[v.id] || {})[u.id] != null && isHidden(v, u)) out.push({ key: v.id + ':' + u.id, u, from: v.name });
+      }
+    }
+    return out;
+  };
+  const restore = (keys) => {
+    for (const key of keys) {
+      const [where, id] = key.split(':');
+      if (where === 'gone') gone = gone.filter((x) => x !== id); else if (hidden[where]) delete hidden[where][id];
+    }
+    setGone(gone);
+    try { localStorage.setItem(HIDE_STORE, JSON.stringify(hidden)); } catch { /* storage unavailable */ }
+  };
   const listFor = (id) => {
-    if (id === 'trash') return usersData.users.filter((u) => gone.includes(u.id));
+    if (id === 'trash') return trashEntries();
     const view = viewById(id);
     if (view) return view.pick(notGone(usersData.users)).filter((u) => !isHidden(view, u));
     return notGone(usersData.users).sort((a, b) => titleOf(a).localeCompare(titleOf(b)) * (allDir === 'asc' ? 1 : -1));
@@ -215,7 +234,7 @@
     wrap.addEventListener('click', (e) => {
       if (e.target === wrap || e.target.closest('[data-close]')) return closeSheet();
       if (e.target.closest('[data-forever]')) { setGone([...gone, u.id]); closeSheet(); renderCats(); drawUsers(); return toast('Moved to Trash'); }
-      if (e.target.closest('[data-remove]')) { hideFrom(view, u); closeSheet(); renderCats(); drawUsers(); toast(`Removed from ${view.name}`); }
+      if (e.target.closest('[data-remove]')) { hideFrom(view, u); closeSheet(); renderCats(); drawUsers(); toast(`Removed from ${view.name} · in Trash`); }
     });
     document.body.appendChild(wrap); wrap.querySelector('[data-remove]').focus();
   }
@@ -312,10 +331,10 @@
   }
   function drawTrash() {
     const list = listFor('trash'); const n = list.length;
-    for (const id of picked) if (!list.some((u) => u.id === id)) picked.delete(id);
+    for (const key of picked) if (!list.some((e) => e.key === key)) picked.delete(key);
     view.innerHTML = `
       <div class="page-head"><div><h1>Trash</h1><div class="sub">${fmtNum(n)} user${n === 1 ? '' : 's'}${n ? ' · tick to restore' : ''}</div></div>${n ? `<button type="button" class="sort-btn" id="restoreBtn"${picked.size ? '' : ' disabled'}>Restore${picked.size ? ` (${picked.size})` : ''}</button>` : ''}</div>
-      ${n ? `<div class="user-list">${list.map((u) => `<label class="trash-row"><input type="checkbox" value="${esc(u.id)}"${picked.has(u.id) ? ' checked' : ''}><span><b>${esc(titleOf(u) || u.phone)}</b><small>${esc(u.phone)}</small></span></label>`).join('')}</div>` : emptyMsg(usersQuery ? `No user in Trash matches “${usersQuery}”.` : 'Trash is empty')}`;
+      ${n ? `<div class="user-list">${list.map(({ key, u, from }) => `<label class="trash-row"><input type="checkbox" value="${esc(key)}"${picked.has(key) ? ' checked' : ''}><span><b>${esc(titleOf(u) || u.phone)}</b><small>${esc(u.phone)} · ${from ? `removed from ${esc(from)}` : 'removed permanently'}</small></span></label>`).join('')}</div>` : emptyMsg(usersQuery ? `No user in Trash matches “${usersQuery}”.` : 'Trash is empty')}`;
     const btn = document.getElementById('restoreBtn'); if (!btn) return;
     view.querySelectorAll('.trash-row input').forEach((box) => box.addEventListener('change', () => {
       if (box.checked) picked.add(box.value); else picked.delete(box.value);
@@ -323,7 +342,7 @@
     }));
     btn.addEventListener('click', () => {
       const count = picked.size;
-      setGone(gone.filter((id) => !picked.has(id))); picked.clear(); renderCats(); drawUsers(); toast(`${count} user${count === 1 ? '' : 's'} restored`);
+      restore([...picked]); picked.clear(); renderCats(); drawUsers(); toast(`${count} user${count === 1 ? '' : 's'} restored`);
     });
   }
   function drawUsers() {
