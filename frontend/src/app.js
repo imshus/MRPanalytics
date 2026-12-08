@@ -155,48 +155,41 @@
   let allDir = 'asc'; // All: by name, A to Z or Z to A
   const titleOf = (u) => String(u.businessName || u.displayName || '');
 
-  // Users removed from a recent tile (long press). Saved on this device only; nothing changes on the server.
-  // They stay in All, and come back to the tile if something newer happens (a new scan or app open).
-  const HIDE_STORE = 'mrpa-hidden-v1';
+  // Long press on a card in a "Recently" tile (owner, 8 Dec 2026): a removed user leaves all three Recently
+  // tiles at once and never leaves All (or search). Saved on this device only; nothing changes in MongoDB.
+  // - Remove: back in the three tiles by itself once they do something new (scan or app open).
+  // - Remove permanently: out of the three tiles until restored from Trash.
+  const lastActivity = (u) => Math.max(time(u.createdAt), time(u.lastSeenAt), time(u.stats && u.stats.lastScanAt));
+  const HIDE_STORE = 'mrpa-hidden-v2'; // { userId: their latest activity time when removed }
   let hidden = {};
-  try { hidden = JSON.parse(localStorage.getItem(HIDE_STORE) || '{}') || {}; } catch { hidden = {}; }
-  const isHidden = (view, u) => time(view.at(u)) <= ((hidden[view.id] || {})[u.id] || 0);
-  const hideFrom = (view, u) => {
-    (hidden[view.id] = hidden[view.id] || {})[u.id] = time(view.at(u));
-    try { localStorage.setItem(HIDE_STORE, JSON.stringify(hidden)); } catch { /* storage unavailable */ }
-  };
-  // "Remove permanently" (for test users): moved to Trash, gone from every tile, All and search until restored.
-  // Also saved on this device only; the account itself is not touched.
+  try {
+    hidden = JSON.parse(localStorage.getItem(HIDE_STORE) || 'null');
+    if (!hidden) { // carry over removals made per tile before
+      hidden = {}; const old = JSON.parse(localStorage.getItem('mrpa-hidden-v1') || '{}') || {};
+      for (const perTile of Object.values(old)) for (const [id, at] of Object.entries(perTile || {})) hidden[id] = Math.max(hidden[id] || 0, at);
+    }
+  } catch { hidden = {}; }
+  const saveHidden = () => { try { localStorage.setItem(HIDE_STORE, JSON.stringify(hidden)); } catch { /* storage unavailable */ } };
+  const isHidden = (u) => hidden[u.id] != null && lastActivity(u) <= hidden[u.id];
+  const hideUser = (u) => { hidden[u.id] = lastActivity(u); saveHidden(); };
   const GONE_STORE = 'mrpa-removed-v1';
   let gone = [];
   try { gone = JSON.parse(localStorage.getItem(GONE_STORE) || '[]') || []; } catch { gone = []; }
-  const notGone = (users) => users.filter((u) => !gone.includes(u.id));
   const setGone = (ids) => { gone = ids; try { localStorage.setItem(GONE_STORE, JSON.stringify(gone)); } catch { /* storage unavailable */ } };
-  const picked = new Set(); // Trash rows ticked for restore ("gone:<id>" or "<tile id>:<id>")
-  // Trash shows both: users removed permanently, and users removed from one tile (still hidden there),
-  // so either can be restored. Key "gone:<id>" or "<tile id>:<id>".
-  const trashEntries = () => {
-    const out = usersData.users.filter((u) => gone.includes(u.id)).map((u) => ({ key: 'gone:' + u.id, u, from: '' }));
-    for (const v of VIEWS) {
-      for (const u of usersData.users) {
-        if (!gone.includes(u.id) && (hidden[v.id] || {})[u.id] != null && isHidden(v, u)) out.push({ key: v.id + ':' + u.id, u, from: v.name });
-      }
-    }
-    return out;
-  };
-  const restore = (keys) => {
-    for (const key of keys) {
-      const [where, id] = key.split(':');
-      if (where === 'gone') gone = gone.filter((x) => x !== id); else if (hidden[where]) delete hidden[where][id];
-    }
-    setGone(gone);
-    try { localStorage.setItem(HIDE_STORE, JSON.stringify(hidden)); } catch { /* storage unavailable */ }
+  const outOfRecent = (u) => gone.includes(u.id) || isHidden(u);
+  const picked = new Set(); // user ids ticked in Trash
+  // Trash: everyone currently out of the Recently tiles, either kind, so they can be restored.
+  const trashEntries = () => usersData.users.filter(outOfRecent).map((u) => ({ key: u.id, u, forever: gone.includes(u.id) }));
+  const restore = (ids) => {
+    setGone(gone.filter((x) => !ids.includes(x)));
+    for (const id of ids) delete hidden[id];
+    saveHidden();
   };
   const listFor = (id) => {
     if (id === 'trash') return trashEntries();
     const view = viewById(id);
-    if (view) return view.pick(notGone(usersData.users)).filter((u) => !isHidden(view, u));
-    return notGone(usersData.users).sort((a, b) => titleOf(a).localeCompare(titleOf(b)) * (allDir === 'asc' ? 1 : -1));
+    if (view) return view.pick(usersData.users).filter((u) => !outOfRecent(u));
+    return [...usersData.users].sort((a, b) => titleOf(a).localeCompare(titleOf(b)) * (allDir === 'asc' ? 1 : -1));
   };
 
   const catsEl = document.getElementById('cats');
@@ -234,7 +227,7 @@
     wrap.addEventListener('click', (e) => {
       if (e.target === wrap || e.target.closest('[data-close]')) return closeSheet();
       if (e.target.closest('[data-forever]')) { setGone([...gone, u.id]); closeSheet(); renderCats(); drawUsers(); return toast('Moved to Trash'); }
-      if (e.target.closest('[data-remove]')) { hideFrom(view, u); closeSheet(); renderCats(); drawUsers(); toast(`Removed from ${view.name} · in Trash`); }
+      if (e.target.closest('[data-remove]')) { hideUser(u); closeSheet(); renderCats(); drawUsers(); toast('Removed from the Recently tiles · in Trash'); }
     });
     document.body.appendChild(wrap); wrap.querySelector('[data-remove]').focus();
   }
@@ -334,7 +327,7 @@
     for (const key of picked) if (!list.some((e) => e.key === key)) picked.delete(key);
     view.innerHTML = `
       <div class="page-head"><div><h1>Trash</h1><div class="sub">${fmtNum(n)} user${n === 1 ? '' : 's'}${n ? ' · tick to restore' : ''}</div></div>${n ? `<button type="button" class="sort-btn" id="restoreBtn"${picked.size ? '' : ' disabled'}>Restore${picked.size ? ` (${picked.size})` : ''}</button>` : ''}</div>
-      ${n ? `<div class="user-list">${list.map(({ key, u, from }) => `<label class="trash-row"><input type="checkbox" value="${esc(key)}"${picked.has(key) ? ' checked' : ''}><span><b>${esc(titleOf(u) || u.phone)}</b><small>${esc(u.phone)} · ${from ? `removed from ${esc(from)}` : 'removed permanently'}</small></span></label>`).join('')}</div>` : emptyMsg(usersQuery ? `No user in Trash matches “${usersQuery}”.` : 'Trash is empty')}`;
+      ${n ? `<div class="user-list">${list.map(({ key, u, forever }) => `<label class="trash-row"><input type="checkbox" value="${esc(key)}"${picked.has(key) ? ' checked' : ''}><span><b>${esc(titleOf(u) || u.phone)}</b><small>${esc(u.phone)} · ${forever ? 'removed permanently' : 'removed · comes back on new activity'}</small></span></label>`).join('')}</div>` : emptyMsg(usersQuery ? `No user in Trash matches “${usersQuery}”.` : 'Trash is empty')}`;
     const btn = document.getElementById('restoreBtn'); if (!btn) return;
     view.querySelectorAll('.trash-row input').forEach((box) => box.addEventListener('change', () => {
       if (box.checked) picked.add(box.value); else picked.delete(box.value);
